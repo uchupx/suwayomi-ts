@@ -1,0 +1,18 @@
+# dependencies
+node_modules/
+
+# runtime state — never commit
+data/
+settings/
+
+# scratch / build artifacts of the port pipeline
+work/
+tools/
+
+# agent plan scratch
+.agents/
+
+# logs
+*.log
+
+.DS_Store

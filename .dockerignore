@@ -1,0 +1,11 @@
+node_modules
+data
+work
+!work/index.min.json
+dist
+tools
+.git
+.agents
+docs
+**/*.test.ts
+/tmp

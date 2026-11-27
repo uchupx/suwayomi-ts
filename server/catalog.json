@@ -1,0 +1,62 @@
+[
+  {
+    "file": "sources/all/akuma.ts",
+    "id": "1843646695111412994",
+    "name": "Akuma",
+    "lang": "all",
+    "pkg": "eu.kanade.tachiyomi.extension.all.akuma",
+    "baseUrl": "https://akuma.moe",
+    "supportsLatest": false,
+    "isConfigurable": false,
+    "nsfw": true,
+    "hasCloudflare": false,
+    "apkName": "tachiyomi-all.akuma-v1.4.1.apk",
+    "versionName": "1.4.1",
+    "versionCode": 1
+  },
+  {
+    "file": "sources/en/mangapill.ts",
+    "id": "8448310129093543312",
+    "name": "MangaPill",
+    "lang": "en",
+    "pkg": "eu.kanade.tachiyomi.extension.en.mangapill",
+    "baseUrl": "https://mangapill.com",
+    "supportsLatest": true,
+    "isConfigurable": true,
+    "nsfw": true,
+    "hasCloudflare": true,
+    "apkName": "tachiyomi-en.mangapill-v1.4.8.apk",
+    "versionName": "1.4.8",
+    "versionCode": 8
+  },
+  {
+    "file": "sources/id/komiku.ts",
+    "id": "4838485846640015979",
+    "name": "Komiku",
+    "lang": "id",
+    "pkg": "eu.kanade.tachiyomi.extension.id.komiku",
+    "baseUrl": "https://komiku.org",
+    "supportsLatest": true,
+    "isConfigurable": true,
+    "nsfw": false,
+    "hasCloudflare": true,
+    "apkName": "tachiyomi-id.komiku-v1.4.17.apk",
+    "versionName": "1.4.17",
+    "versionCode": 17
+  },
+  {
+    "file": "sources/id/voratoon.ts",
+    "id": "972717448578983812",
+    "name": "VoraToon",
+    "lang": "id",
+    "pkg": "eu.kanade.tachiyomi.extension.id.komikcast",
+    "baseUrl": "https://voratoon.co",
+    "supportsLatest": true,
+    "isConfigurable": true,
+    "nsfw": false,
+    "hasCloudflare": true,
+    "apkName": "tachiyomi-id.komikcast-v1.4.52.apk",
+    "versionName": "1.4.52",
+    "versionCode": 52
+  }
+]

@@ -1,0 +1,165 @@
+import { api, binary, bodyForm, empty200, json, notFoundErr, qp } from "../http.ts";
+import { cachedBinary } from "../images.ts";
+import { chapterByIndex, chapterCount, chapterRows, mangaRow, sChapterFromRow, sMangaFromRow, sourceFor, upsertChapters, upsertManga } from "../services/manga.ts";
+import { cachedPages, fetchImage, fetchPageList, putPages } from "../sources.ts";
+import { toCategory, toChapter, toManga } from "../models.ts";
+import { mangaThumbnail } from "../images.ts";
+import type { Page } from "../../sdk/models.ts";
+import * as db from "../db.ts";
+import * as library from "../services/library.ts";
+import type { ChapterRow, MangaRow } from "../models.ts";
+import type { ChapterDataClass } from "../types.ts";
+
+/** §4 — Manga & Chapter module. */
+
+function row(c: { params: Record<string, string> }): MangaRow {
+  const r = mangaRow(Number(c.params.mangaId));
+  if (!r) throw notFoundErr();
+  return r;
+}
+
+/**
+ * DB copy is served immediately; the source refresh only blocks when the
+ * client explicitly asked (onlineFetch). Otherwise it runs in the background —
+ * an unreachable site must never wedge a read request.
+ */
+async function fresh(r: MangaRow, onlineFetch: boolean): Promise<MangaRow> {
+  const entry = sourceFor(r);
+  if (!entry) return r;
+  const refresh = async () => {
+    try {
+      upsertManga(r.source_id, await entry.instance.getMangaDetails(sMangaFromRow(r)));
+      db.get().run(`UPDATE mangas SET initialized = 1 WHERE id = ?`, [r.id]);
+    } catch {
+      /* site down: DB copy stands */
+    }
+  };
+  if (onlineFetch) {
+    await refresh();
+    return mangaRow(r.id) ?? r;
+  }
+  if (r.initialized === 0) void refresh();
+  return r;
+}
+
+async function ensureChapters(r: MangaRow, onlineFetch: boolean): Promise<ChapterRow[]> {
+  const rows = chapterRows(r.id);
+  const stale = Math.floor(Date.now() / 1000) - r.chapters_last_fetched_at > 6 * 3600;
+  if ((rows.length === 0 || onlineFetch || stale) && sourceFor(r)) {
+    const entry = sourceFor(r)!;
+    const fetch = async () => {
+      upsertChapters(r.id, await entry.instance.getChapterList(sMangaFromRow(r)));
+      return chapterRows(r.id);
+    };
+    if (rows.length === 0 || onlineFetch) {
+      try {
+        await fetch();
+      } catch {
+        if (rows.length === 0) throw new Error("chapter list unavailable");
+      }
+    } else {
+      void fetch().catch(() => undefined); // stale refresh in background, serve DB now
+    }
+  }
+  return chapterRows(r.id);
+}
+
+function chapterData(r: MangaRow, rows: ChapterRow[]): ChapterDataClass[] {
+  const count = rows.length;
+  return rows.map((cr) => ({ ...toChapter(cr, r, count), index: cr.idx ?? 0 }));
+}
+
+export function registerMangaRoutes(): void {
+  api("GET", "/manga/:mangaId", async (c) => json(toManga(await fresh(row(c), qp(c.url, "onlineFetch") === "true"))));
+
+  api("GET", "/manga/:mangaId/full", async (c) => {
+    const r = await fresh(row(c), qp(c.url, "onlineFetch") === "true");
+    const chapters = chapterData(r, await ensureChapters(r, qp(c.url, "onlineFetch") === "true"));
+    return json(toManga(r, chapters));
+  });
+
+  api("GET", "/manga/:mangaId/thumbnail", async (c) => {
+    const r = row(c);
+    const img = await mangaThumbnail(r);
+    db.get().run(`UPDATE mangas SET thumbnail_fetched_at = ? WHERE id = ?`, [Math.floor(Date.now() / 1000), r.id]);
+    return binary(img.bytes, img.contentType);
+  });
+
+  api("PATCH", "/manga/:mangaId/meta", async (c) => {
+    const form = await bodyForm(c.req);
+    const key = form.get("key");
+    if (!key) throw notFoundErr();
+    const value = form.get("value");
+    if (value === null || value === "") db.metaDelete("MANGA", c.params.mangaId!, key);
+    else db.metaSet("MANGA", c.params.mangaId!, key, value);
+    return empty200();
+  });
+
+  api("GET", "/manga/:mangaId/library", (c) => {
+    library.setInLibrary(Number(c.params.mangaId), true);
+    return empty200();
+  });
+  api("DELETE", "/manga/:mangaId/library", (c) => {
+    library.setInLibrary(Number(c.params.mangaId), false);
+    return empty200();
+  });
+
+  api("GET", "/manga/:mangaId/category", (c) => {
+    const ids = library.categoriesOfManga(Number(c.params.mangaId));
+    return json(ids.map((id) => library.categoryRow(id)).filter((r) => r !== null).map((r) => toCategory(r!)));
+  });
+  api("GET", "/manga/:mangaId/category/:categoryId", (c) => {
+    library.addToCategory(Number(c.params.mangaId), Number(c.params.categoryId));
+    return empty200();
+  });
+  api("DELETE", "/manga/:mangaId/category/:categoryId", (c) => {
+    library.removeFromCategory(Number(c.params.mangaId), Number(c.params.categoryId));
+    return empty200();
+  });
+
+  api("GET", "/manga/:mangaId/chapters", async (c) => {
+    const r = row(c);
+    return json(chapterData(r, await ensureChapters(r, qp(c.url, "onlineFetch") === "true")));
+  });
+
+  api("GET", "/manga/:mangaId/chapter/:chapterIndex", (c) => {
+    const r = row(c);
+    const cr = chapterByIndex(r.id, Number(c.params.chapterIndex));
+    if (!cr) throw notFoundErr();
+    return json({ ...toChapter(cr, r, chapterCount(r.id)), index: cr.idx });
+  });
+
+  // progress = client-owned: accept the contract shape, change nothing
+  api("PATCH", "/manga/:mangaId/chapter/:chapterIndex", () => empty200());
+  api("PUT", "/manga/:mangaId/chapter/:chapterIndex", () => empty200());
+  api("DELETE", "/manga/:mangaId/chapter/:chapterIndex", () => empty200()); // delete download: nothing exists
+
+  // batch aliases: contract §4.4 spellings AND what Mari's code actually posts
+  for (const path of ["/manga/:mangaId/chapter/batch", "/manga/:mangaId/chapters/batch"]) {
+    api("POST", path, () => empty200());
+  }
+  for (const path of ["/chapter/batch", "/manga/chapters/batch", "/manga/chapter/batch"]) {
+    api("POST", path, () => empty200());
+  }
+
+  api("GET", "/manga/:mangaId/chapter/:chapterIndex/page/:pageIndex", async (c) => {
+    const r = row(c);
+    const cr = chapterByIndex(r.id, Number(c.params.chapterIndex));
+    if (!cr) throw notFoundErr();
+    const entry = sourceFor(r);
+    if (!entry) throw notFoundErr();
+    let pages = cachedPages(cr.id);
+    if (!pages) {
+      pages = await fetchPageList(entry, sChapterFromRow(cr));
+      putPages(cr.id, pages);
+    }
+    const page = pages[Number(c.params.pageIndex)];
+    if (!page) throw notFoundErr();
+    const img = await cachedPage(entry, cr.id, page);
+    return binary(img.bytes, img.contentType, "max-age=3600");
+  });
+}
+
+async function cachedPage(entry: Parameters<typeof fetchImage>[0], chapterId: number, page: Page) {
+  return cachedBinary(`page:${chapterId}:${page.index}:${page.imageUrl ?? page.url}`, () => fetchImage(entry, page));
+}
