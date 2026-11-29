@@ -1,6 +1,10 @@
 # dependencies
 node_modules/
 
+# local config — never commit (Bun auto-loads .env.local/.env.production too)
+.env*
+!.env.example
+
 # runtime state — never commit
 data/
 settings/

@@ -47,24 +47,28 @@ const DEFAULTS: AppConfig = {
 const SETTINGS_FILE = join(ROOT, "settings", "server.json");
 
 let fileValues: Partial<AppConfig> = {};
+// Env is a read-only overlay: setConfig persists `fileValues` only, so an
+// env-provided value never bakes into server.json and dies with the env var.
+let envValues: Partial<AppConfig> = {};
 
 export function load(): void {
   if (existsSync(SETTINGS_FILE)) {
     fileValues = JSON.parse(readFileSync(SETTINGS_FILE, "utf8")) as Partial<AppConfig>;
   }
   const env = Bun.env;
-  if (env.SUWAYOMI_PORT) fileValues.port = Number(env.SUWAYOMI_PORT);
-  if (env.SUWAYOMI_HOSTNAME) fileValues.hostname = env.SUWAYOMI_HOSTNAME;
-  if (env.SUWAYOMI_DATADIR) fileValues.dataDir = env.SUWAYOMI_DATADIR;
-  if (env.FLARESOLVERR_URL) fileValues.flaresolverrUrl = env.FLARESOLVERR_URL;
-  if (env.PROXY) fileValues.proxyUrl = env.PROXY;
+  envValues = {};
+  if (env.SUWAYOMI_PORT) envValues.port = Number(env.SUWAYOMI_PORT);
+  if (env.SUWAYOMI_HOSTNAME) envValues.hostname = env.SUWAYOMI_HOSTNAME;
+  if (env.SUWAYOMI_DATADIR) envValues.dataDir = env.SUWAYOMI_DATADIR;
+  if (env.FLARESOLVERR_URL) envValues.flaresolverrUrl = env.FLARESOLVERR_URL;
+  if (env.PROXY) envValues.proxyUrl = env.PROXY;
   if (env.SUWAYOMI_CORS_ORIGINS) {
-    fileValues.corsOrigins = env.SUWAYOMI_CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
+    envValues.corsOrigins = env.SUWAYOMI_CORS_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean);
   }
 }
 
 export function config(): AppConfig {
-  const cfg = { ...DEFAULTS, ...fileValues };
+  const cfg = { ...DEFAULTS, ...fileValues, ...envValues };
   cfg.dbPath ||= join(cfg.dataDir, "server.db");
   cfg.imageCacheDir ||= join(cfg.dataDir, "image-cache");
   return cfg;
