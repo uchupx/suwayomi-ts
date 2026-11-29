@@ -1,7 +1,8 @@
 # podman compose -f compose.yaml up -d   (also works with docker compose)
-# To reuse an existing flaresolverr container instead: delete that service,
-# point FLARESOLVERR_URL at it (host networking: http://172.28.0.2:8191, or
-# publish it and use http://<host-ip>:8191), and drop the depends_on.
+# Cloudflare bypass is expected EXTERNAL: set FLARESOLVERR_URL in .env next to
+# this file (bare host, or host Networking: http://172.28.0.2:8191 on podman,
+# http://host.docker.internal:8191 on docker). Empty => server runs without
+# bypass; requests still go direct and only challenged ones would need it.
 services:
   suwayomi-ts:
     build: .
@@ -10,23 +11,14 @@ services:
       - "0.0.0.0:4567:4567" # explicit v4: rootless podman does not forward [::1]
     environment:
       SUWAYOMI_DATADIR: /data
-      FLARESOLVERR_URL: http://flaresolverr:8191
+      FLARESOLVERR_URL: "${FLARESOLVERR_URL:-}"
       # PROXY: "http://proxy:3128"   # threads into every source fetch
       # SUWAYOMI_CORS_ORIGINS: "localhost:5173,mari.uchupx.xyz"   # comma-separated; bare host = http+https
     volumes:
       - suwayomi-data:/data
       # named volume initializes from the image on first up; afterwards file
-      # edits live there — prefer env vars below for headless config
+      # edits live there — prefer env vars above for headless config
       - suwayomi-settings:/app/settings
-    depends_on:
-      - flaresolverr
-    restart: unless-stopped
-
-  flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
-    environment:
-      LOG_LEVEL: info
-    shm_size: "1g" # chromium needs it under podman/docker defaults
     restart: unless-stopped
 
 volumes:

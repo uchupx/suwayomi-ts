@@ -12,7 +12,7 @@ bun test server/contract.test.ts # wire-shape gate for the Mari REST contract (A
 bun test server/cors.test.ts    # CORS allow-list + preflight gate; run after any server/cors.ts or router.ts change
 bun run catalog                 # regenerate server/catalog.json + server/sources.gen.ts from sources/
 bun run server                   # start the server (REST /api/v1 on :4567; run `catalog` first)
-podman compose up -d --build     # container stack (bun runtime image + flaresolverr); see compose.yaml
+podman compose up -d --build     # container stack (bun runtime image; FlareSolverr external via .env); see compose.yaml
 bun scripts/extport/port.ts list --lang id,en
 bun scripts/extport/port.ts port <lang.pkg>   # apk -> dex2jar -> CFR java -> work/<pkg>/BRIEF.md
 bun scripts/verify.ts sources/<lang>/<pkg>.ts --expect-id <index id>
