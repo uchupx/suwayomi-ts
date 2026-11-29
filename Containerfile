@@ -12,14 +12,14 @@ COPY sdk/ sdk/
 COPY sources/ sources/
 COPY server/ server/
 COPY scripts/ scripts/
-COPY settings/ settings/
-# index flags for a from-scratch catalog regen; host-catalog builds ignore it
-COPY work/index.min.json work/
-
-# host-generated server/catalog.json (+ flags from work/index.min.json) ships in
-# the build context; only regenerate when absent — regenerating without work/
-# would strip pkg/apk/nsfw fidelity (work is dockerignored)
-RUN if [ ! -f server/catalog.json ]; then bun scripts/gen-catalog.ts; fi
+# work/ and settings/ are deliberately NOT copied: both are gitignored, so a
+# fresh clone cannot supply them. The server runtime needs neither — catalog
+# flags must already be baked into server/catalog.json by `bun run catalog`
+# on the host, and settings/server.json is created at first write.
+RUN if [ ! -f server/catalog.json ]; then \
+  echo "ERROR: server/catalog.json missing in build context — run 'bun run catalog' on the host before building" >&2; \
+  exit 1; \
+fi
 
 ENV SUWAYOMI_DATADIR=/data \
     SUWAYOMI_HOSTNAME=0.0.0.0 \
