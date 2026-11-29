@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -27,20 +27,26 @@ function format(args: unknown[]): string {
 function append(level: string, args: unknown[]): void {
   if (!logFile) return;
   try {
-    const st = statSync(logFile);
-    if (st.size + 512 > MAX_BYTES) {
+    if (existsSync(logFile) && statSync(logFile).size + 512 > MAX_BYTES) {
       renameSync(logFile, logFile + ".1");
     }
+    appendFileSync(logFile, `[${new Date().toISOString()}] ${level} ${format(args)}\n`);
   } catch {
-    /* first write: file may not exist yet */
+    // unwritable/full volume: a tee logger must never take the server down —
+    // degrade to stdout-only until restart
+    logFile = null;
   }
-  appendFileSync(logFile, `[${new Date().toISOString()}] ${level} ${format(args)}\n`);
 }
 
 export function initLogging(dataDir: string): void {
   const dir = join(dataDir, "logs");
-  mkdirSync(dir, { recursive: true });
   logFile = join(dir, "server.log");
+  try {
+    mkdirSync(dir, { recursive: true });
+    if (!existsSync(logFile)) appendFileSync(logFile, "");
+  } catch {
+    logFile = null; // unwritable volume: stdout-only, db open() owns the loud failure
+  }
 
   const native = {
     log: console.log.bind(console),
