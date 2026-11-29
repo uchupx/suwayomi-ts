@@ -211,6 +211,9 @@ export interface ClientConfig {
   maxRedirects?: number;
   /** Bun fetch() proxy URL (http://, https://, socks5://); undefined = direct */
   proxy?: string;
+  /** okhttp callTimeout: ms per fetch; default 30s. Stops a CF-hung site from
+   *  wedging a request forever (handler never reaches its catch/log). */
+  timeoutMs?: number;
 }
 
 export class Client {
@@ -221,6 +224,7 @@ export class Client {
   private readonly ratePerSec?: number;
   private readonly maxRedirects: number;
   private readonly proxy?: string;
+  private readonly timeoutMs: number;
   private lastPermit = 0;
   private permitCount = 0;
   private permitWindowStart = 0;
@@ -232,6 +236,7 @@ export class Client {
     this.ratePerSec = config.ratePerSec;
     this.maxRedirects = config.maxRedirects ?? 20;
     this.proxy = config.proxy;
+    this.timeoutMs = config.timeoutMs ?? 30_000;
   }
 
   newBuilder(): ClientBuilder {
@@ -254,6 +259,7 @@ export class Client {
       ratePerSec: this.ratePerSec,
       maxRedirects: this.maxRedirects,
       proxy: this.proxy,
+      timeoutMs: this.timeoutMs,
     };
   }
 
@@ -316,6 +322,7 @@ export class Client {
         body: req.body?.bytes as BodyInit | undefined,
       };
       if (this.proxy) init.proxy = this.proxy;
+      init.signal = AbortSignal.timeout(this.timeoutMs);
       const res = await fetch(req.url, init);
       this.jar.saveFromResponse(req.url, typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : []);
       const headers = new Headers();
@@ -341,6 +348,7 @@ export class ClientBuilder {
   private ua?: string;
 
   private proxy?: string;
+  private timeout?: number;
 
   constructor(private from: Client) {
     const snap = from.configSnapshot();
@@ -349,6 +357,11 @@ export class ClientBuilder {
     this.headers = snap.defaultHeaders;
     this.ua = snap.userAgent;
     this.proxy = snap.proxy;
+    this.timeout = snap.timeoutMs;
+  }
+  callTimeout(ms: number): this {
+    this.timeout = ms;
+    return this;
   }
   addInterceptor(i: Interceptor): this {
     this.interceptors.push(i);
@@ -363,6 +376,6 @@ export class ClientBuilder {
     return this;
   }
   build(): Client {
-    return new Client({ userAgent: this.ua!, defaultHeaders: this.headers, interceptors: this.interceptors, ratePerSec: this.rate, proxy: this.proxy });
+    return new Client({ userAgent: this.ua!, defaultHeaders: this.headers, interceptors: this.interceptors, ratePerSec: this.rate, proxy: this.proxy, timeoutMs: this.timeout });
   }
 }
