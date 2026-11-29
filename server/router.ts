@@ -44,7 +44,7 @@ async function route(req: Request): Promise<Response> {
     try {
       return await r.handler({ req, url, params });
     } catch (err) {
-      return toResponse(err);
+      return toResponse(err, req);
     }
   }
   return notFound();
@@ -66,12 +66,15 @@ function makeRouter() {
   };
 }
 
-function toResponse(err: unknown): Response {
+function toResponse(err: unknown, req?: Request): Response {
   if (err instanceof ApiError) {
     if (err.status === 404) return notFound();
     return textError(err.status, err.message || `HTTP ${err.status}`);
   }
   const msg = err instanceof Error ? err.message : String(err);
+  // unexpected handler failures must not vanish into a bare 500 body
+  const where = req ? ` ${req.method} ${new URL(req.url).pathname}` : "";
+  console.error(`request failed${where}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
   return textError(500, msg || "Internal Server Error");
 }
 

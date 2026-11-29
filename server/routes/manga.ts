@@ -30,8 +30,9 @@ async function fresh(r: MangaRow, onlineFetch: boolean): Promise<MangaRow> {
     try {
       upsertManga(r.source_id, await entry.instance.getMangaDetails(sMangaFromRow(r)));
       db.get().run(`UPDATE mangas SET initialized = 1 WHERE id = ?`, [r.id]);
-    } catch {
-      /* site down: DB copy stands */
+    } catch (err) {
+      // DB copy stands, but say so — silent stale data reads like a broken UI
+      console.warn(`manga ${r.id}: details refresh failed: ${String(err)}`);
     }
   };
   if (onlineFetch) {
@@ -54,11 +55,13 @@ async function ensureChapters(r: MangaRow, onlineFetch: boolean): Promise<Chapte
     if (rows.length === 0 || onlineFetch) {
       try {
         await fetch();
-      } catch {
+      } catch (err) {
+        console.warn(`manga ${r.id}: chapter list fetch failed: ${String(err)}`);
         if (rows.length === 0) throw new Error("chapter list unavailable");
       }
     } else {
-      void fetch().catch(() => undefined); // stale refresh in background, serve DB now
+      // stale refresh in background, serve DB now — but surface the failure
+      void fetch().catch((err) => console.warn(`manga ${r.id}: background chapter refresh failed: ${String(err)}`));
     }
   }
   return chapterRows(r.id);

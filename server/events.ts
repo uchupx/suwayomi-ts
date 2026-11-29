@@ -36,7 +36,8 @@ export function broadcast(msg: unknown): void {
   for (const s of [...updateSockets]) {
     try {
       s.send(data);
-    } catch {
+    } catch (err) {
+      console.warn(`update ws send failed, socket dropped: ${String(err)}`);
       updateSockets.delete(s);
     }
   }

@@ -70,7 +70,8 @@ async function solveOnce(
   if (cookie) retry.setHeader("cookie", cookie);
   try {
     return await next(retry.build());
-  } catch {
+  } catch (err) {
+    console.warn(`flaresolverr retry failed for ${request.url}: ${String(err)}`);
     return null;
   }
 }
@@ -91,11 +92,15 @@ async function solve(baseUrl: string, url: string): Promise<{ cookies: Record<st
       message?: string;
       solution?: { status?: number; cookies?: { name: string; value: string }[]; userAgent?: string };
     };
-    if (data.status === "failed" || data.solution?.status !== 200) return null;
+    if (data.status === "failed" || data.solution?.status !== 200) {
+      console.warn(`flaresolverr unsolved for ${url}: status=${data.status ?? "?"} site=${data.solution?.status ?? "?"} msg=${data.message ?? ""}`);
+      return null;
+    }
     const cookies: Record<string, string> = {};
     for (const c of data.solution.cookies ?? []) cookies[c.name] = c.value;
     return { cookies, userAgent: data.solution.userAgent ?? "" };
-  } catch {
+  } catch (err) {
+    console.warn(`flaresolverr request failed for ${url}: ${String(err)}`);
     return null;
   }
 }

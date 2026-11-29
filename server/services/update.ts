@@ -50,8 +50,9 @@ export async function runAll(categoryId?: number): Promise<void> {
           newCount++;
           emit("chapter:added", { manga: toManga(r), chapter: toChapter(c, r, chapterCount(r.id)) });
         }
-      } catch {
-        /* per-manga failures don't abort the run (Suwayomi behavior) */
+      } catch (err) {
+        // per-manga failures don't abort the run (Suwayomi behavior) — but log them
+        console.warn(`update: manga ${r.id} (${r.title}) failed: ${String(err)}`);
       }
     }
   } finally {
