@@ -84,15 +84,17 @@ async function solve(baseUrl: string, url: string): Promise<{ cookies: Record<st
       body: JSON.stringify({ cmd: "request.get", url, maxTimeout: 60000 }),
       signal: AbortSignal.timeout(70_000),
     });
+    // FlareSolverr /v1 contract: the bypass answer lives under "solution",
+    // whose "status" is the target site's HTTP code after the challenge.
     const data = (await res.json()) as {
       status?: string;
       message?: string;
-      data?: { cookies?: { name: string; value: string }[]; userAgent?: string };
+      solution?: { status?: number; cookies?: { name: string; value: string }[]; userAgent?: string };
     };
-    if (data.status === "failed") return null;
+    if (data.status === "failed" || data.solution?.status !== 200) return null;
     const cookies: Record<string, string> = {};
-    for (const c of data.data?.cookies ?? []) cookies[c.name] = c.value;
-    return { cookies, userAgent: data.data?.userAgent ?? "" };
+    for (const c of data.solution.cookies ?? []) cookies[c.name] = c.value;
+    return { cookies, userAgent: data.solution.userAgent ?? "" };
   } catch {
     return null;
   }
