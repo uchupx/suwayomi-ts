@@ -66,7 +66,7 @@ async function ensureTools() {
 async function getIndex(): Promise<any[]> {
   mkdirSync(WORK, { recursive: true });
   const cache = join(WORK, "index.min.json");
-  if (!existsSync(cache) || arg("--refresh") !== undefined) {
+  if (!existsSync(cache) || process.argv.includes("--refresh")) {
     const res = await fetch(arg("--repo") ?? DEFAULT_INDEX);
     if (!res.ok) throw new Error(`index fetch failed: ${res.status} ${res.url}`);
     const text = await res.text();
