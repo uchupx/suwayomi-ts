@@ -91,6 +91,11 @@ export function upsertChapters(mangaId: number, list: SChapter[]): void {
   db.get().run(`UPDATE mangas SET chapters_last_fetched_at = ?, version = version + 1 WHERE id = ?`, [now, mangaId]);
 }
 
+/** Persist a freshly resolved page list length (Mari's reader gates on pageCount>0). */
+export function setPageCount(chapterId: number, n: number): void {
+  db.get().run(`UPDATE chapters SET page_count = ? WHERE id = ?`, [n, chapterId]);
+}
+
 export function chapterRows(mangaId: number): ChapterRow[] {
   return db.get().query(`SELECT * FROM chapters WHERE manga_id = ? ORDER BY idx`).all(mangaId) as ChapterRow[];
 }

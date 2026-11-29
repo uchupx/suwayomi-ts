@@ -1,6 +1,6 @@
 import { api, binary, bodyForm, empty200, json, notFoundErr, qp } from "../http.ts";
 import { cachedBinary } from "../images.ts";
-import { chapterByIndex, chapterCount, chapterRows, mangaRow, sChapterFromRow, sMangaFromRow, sourceFor, upsertChapters, upsertManga } from "../services/manga.ts";
+import { chapterByIndex, chapterCount, chapterRows, mangaRow, sChapterFromRow, sMangaFromRow, setPageCount, sourceFor, upsertChapters, upsertManga } from "../services/manga.ts";
 import { cachedPages, fetchImage, fetchPageList, putPages } from "../sources.ts";
 import { toCategory, toChapter, toManga } from "../models.ts";
 import { mangaThumbnail } from "../images.ts";
@@ -122,10 +122,28 @@ export function registerMangaRoutes(): void {
     return json(chapterData(r, await ensureChapters(r, qp(c.url, "onlineFetch") === "true")));
   });
 
-  api("GET", "/manga/:mangaId/chapter/:chapterIndex", (c) => {
+  api("GET", "/manga/:mangaId/chapter/:chapterIndex", async (c) => {
     const r = row(c);
-    const cr = chapterByIndex(r.id, Number(c.params.chapterIndex));
+    let cr = chapterByIndex(r.id, Number(c.params.chapterIndex));
     if (!cr) throw notFoundErr();
+    // Mari builds the reader's page list from pageCount alone (no page-list
+    // endpoint), so the singular chapter fetch resolves it from the source —
+    // cached in memory and persisted, never blocking reads of known chapters.
+    if (cr.page_count <= 0) {
+      const entry = sourceFor(r);
+      if (entry) {
+        try {
+          const pages = cachedPages(cr.id) ?? (await fetchPageList(entry, sChapterFromRow(cr)));
+          putPages(cr.id, pages);
+          setPageCount(cr.id, pages.length);
+          cr = { ...cr, page_count: pages.length };
+        } catch (err) {
+          // serve stored value, but never silently: -1 here means Mari renders
+          // an empty reader, indistinguishable client-side from "never fetched"
+          console.warn(`chapter ${cr.id} (manga ${r.id}): page list resolve failed: ${String(err)}`);
+        }
+      }
+    }
     return json({ ...toChapter(cr, r, chapterCount(r.id)), index: cr.idx });
   });
 
@@ -152,6 +170,7 @@ export function registerMangaRoutes(): void {
     if (!pages) {
       pages = await fetchPageList(entry, sChapterFromRow(cr));
       putPages(cr.id, pages);
+      setPageCount(cr.id, pages.length);
     }
     const page = pages[Number(c.params.pageIndex)];
     if (!page) throw notFoundErr();
