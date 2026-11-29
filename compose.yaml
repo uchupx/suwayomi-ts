@@ -1,8 +1,9 @@
 # podman compose -f compose.yaml up -d   (also works with docker compose)
 # Cloudflare bypass is expected EXTERNAL: set FLARESOLVERR_URL in .env next to
-# this file (bare host, or host Networking: http://172.28.0.2:8191 on podman,
-# http://host.docker.internal:8191 on docker). Empty => server runs without
-# bypass; requests still go direct and only challenged ones would need it.
+# this file — the URL must be reachable from inside the container network:
+# http://host.containers.internal:8191 (FS on the podman/docker host) or the
+# LAN IP of the FS machine. Empty => server runs without bypass; requests
+# still go direct and only challenged ones would need it.
 services:
   suwayomi-ts:
     build: .
