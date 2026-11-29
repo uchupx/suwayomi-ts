@@ -1,4 +1,5 @@
 import { load, config } from "./config.ts";
+import { initLogging } from "./log.ts";
 import { get as getDb, open } from "./db.ts";
 import * as sources from "./sources.ts";
 import { ensureDefaultCategory } from "./services/library.ts";
@@ -22,6 +23,7 @@ interface WsData {
 
 async function main(): Promise<void> {
   load();
+  initLogging(config().dataDir);
   open();
   await sources.init();
   ensureDefaultCategory();
