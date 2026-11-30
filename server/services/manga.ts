@@ -7,7 +7,8 @@ import type { ChapterRow, MangaRow } from "../models.ts";
 /**
  * Manga/chapter persistence + row helpers.
  * Rows store SManga/SChapter fields verbatim (status/update_strategy numeric).
- * chapters.idx = position in the source's own list order (contract display index).
+ * chapters.idx = 1-based Suwayomi sourceOrder (contract chapterIndex): the
+ * position in the *reversed* source fetch list — never raw list position.
  */
 
 /** One-time startup pass: re-run ChapterRecognition on rows stored as -1. */
@@ -21,6 +22,37 @@ export function backfillChapterNumbers(): void {
     const n = parseChapterNumber(r.title, r.name, -1);
     if (n > -1) stmt.run(n, r.id);
   }
+}
+
+/** One-shot startup repair (meta-guarded, never re-ranks): legacy rows stored
+ * idx in raw source-list position, so re-fetched manga got a descending
+ * chapterIndex (reader prev/next flipped). Flips only manga whose known
+ * chapter numbers fall as idx rises; rows already following upstream
+ * sourceOrder (imported) stay untouched. */
+export function reindexChapterIdx(): void {
+  if (db.metaGet("GLOBAL", "0")["chapter_idx_flip_v1"]) return;
+  db.get().run(
+    `WITH per AS (
+       SELECT manga_id,
+              MIN(CASE WHEN chapter_number >= 0 THEN idx END) AS lo,
+              MAX(CASE WHEN chapter_number >= 0 THEN idx END) AS hi
+       FROM chapters GROUP BY manga_id
+     ),
+     ends AS (
+       SELECT p.manga_id,
+              (SELECT c.chapter_number FROM chapters c WHERE c.manga_id = p.manga_id AND c.idx = p.lo) AS n_lo,
+              (SELECT c.chapter_number FROM chapters c WHERE c.manga_id = p.manga_id AND c.idx = p.hi) AS n_hi
+       FROM per p WHERE p.lo IS NOT NULL AND p.lo < p.hi
+     ),
+     ranked AS (
+       SELECT c.id, ROW_NUMBER() OVER (PARTITION BY c.manga_id ORDER BY c.idx DESC) AS rn
+       FROM chapters c
+       WHERE c.manga_id IN (SELECT manga_id FROM ends WHERE n_lo > n_hi)
+     )
+     UPDATE chapters SET idx = (SELECT rn FROM ranked WHERE ranked.id = chapters.id)
+     WHERE id IN (SELECT id FROM ranked)`,
+  );
+  db.metaSet("GLOBAL", "0", "chapter_idx_flip_v1", "1");
 }
 
 export function mangaRow(id: number): MangaRow | null {
@@ -75,13 +107,16 @@ export function upsertChapters(mangaId: number, list: SChapter[]): void {
        version = chapters.version + 1`,
   );
   const title = (db.get().query(`SELECT title FROM mangas WHERE id = ?`).get(mangaId) as { title: string } | null)?.title ?? "";
-  // idx is 1-based Suwayomi sourceOrder, matching imported rows
-  list.forEach((c, i) => {
-    // Upstream Chapter.kt:157: server-side recognition when the source left -1.
-    c.chapter_number = parseChapterNumber(title, c.name, c.chapter_number);
+  // Upstream Chapter.kt:157: server-side recognition when the source left -1.
+  for (const c of list) c.chapter_number = parseChapterNumber(title, c.name, c.chapter_number);
+  // Upstream Chapter.kt:183: source_order = 1-based position in chapters.reversed()
+  // (Mihon sources list newest-first, so idx 1 = oldest). A raw-position copy
+  // flipped reader prev/next (index±1) for every re-fetched manga.
+  const ordered = [...new Map(list.map((c) => [c.url, c])).values()].reverse(); // upstream distinctBy url
+  ordered.forEach((c, i) => {
     stmt.run(mangaId, c.url, c.name, c.scanlator, c.chapter_number, c.date_upload, now, i + 1);
   });
-  const urls = list.map((c) => c.url);
+  const urls = ordered.map((c) => c.url);
   if (urls.length > 0) {
     db.get().run(
       `DELETE FROM chapters WHERE manga_id = ? AND url NOT IN (${urls.map(() => "?").join(",")})`,
@@ -97,7 +132,8 @@ export function setPageCount(chapterId: number, n: number): void {
 }
 
 export function chapterRows(mangaId: number): ChapterRow[] {
-  return db.get().query(`SELECT * FROM chapters WHERE manga_id = ? ORDER BY idx`).all(mangaId) as ChapterRow[];
+  // Upstream Chapter.getChapterList: ORDER BY source_order DESC (newest first).
+  return db.get().query(`SELECT * FROM chapters WHERE manga_id = ? ORDER BY idx DESC`).all(mangaId) as ChapterRow[];
 }
 
 export function chapterByIndex(mangaId: number, index: number): ChapterRow | null {

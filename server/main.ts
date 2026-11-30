@@ -3,7 +3,7 @@ import { initLogging } from "./log.ts";
 import { get as getDb, open } from "./db.ts";
 import * as sources from "./sources.ts";
 import { ensureDefaultCategory } from "./services/library.ts";
-import { backfillChapterNumbers } from "./services/manga.ts";
+import { backfillChapterNumbers, reindexChapterIdx } from "./services/manga.ts";
 import { router } from "./router.ts";
 import { registerSourceRoutes } from "./routes/sources.ts";
 import { registerMangaRoutes } from "./routes/manga.ts";
@@ -28,6 +28,7 @@ async function main(): Promise<void> {
   await sources.init();
   ensureDefaultCategory();
   backfillChapterNumbers();
+  reindexChapterIdx();
 
   registerSourceRoutes();
   registerMangaRoutes();
