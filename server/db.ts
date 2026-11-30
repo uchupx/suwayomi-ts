@@ -72,7 +72,7 @@ function migrate(db: Database): void {
       chapter_number REAL NOT NULL DEFAULT -1,
       date_upload INTEGER NOT NULL DEFAULT 0, /* epoch ms, Mihon SChapter.date_upload */
       fetched_at INTEGER NOT NULL DEFAULT 0,
-      idx INTEGER NOT NULL DEFAULT 0, /* position in source chapter order = contract index */
+      idx INTEGER NOT NULL DEFAULT 0, /* 1-based upstream source_order: position in the REVERSED source chapter list = contract index */
       page_count INTEGER NOT NULL DEFAULT -1,
       version INTEGER NOT NULL DEFAULT 1,
       UNIQUE (manga_id, url)
