@@ -171,6 +171,12 @@ export default class Komiku extends ParsedHttpSource {
     return this.popularMangaParse(response);
   }
 
+  // Upstream reuses mangaListParse for search too; the selector-loop default
+  // would demand searchMangaSelector, which this source has none of.
+  protected override searchMangaParse(response: Response) {
+    return this.popularMangaParse(response);
+  }
+
   // =============================== Pages ================================
 
   protected override pageListParse(response: Response): Page[] {
