@@ -35,11 +35,13 @@ async function fresh(r: MangaRow, onlineFetch: boolean): Promise<MangaRow> {
       console.warn(`manga ${r.id}: details refresh failed: ${String(err)}`);
     }
   };
-  if (onlineFetch) {
+  if (onlineFetch || r.initialized === 0) {
+    // First details read blocks: browse-sourced rows carry no description or
+    // genre, so returning the DB copy as-is leaves Mari's info pane empty
+    // until the user manually pulls to refresh.
     await refresh();
     return mangaRow(r.id) ?? r;
   }
-  if (r.initialized === 0) void refresh();
   return r;
 }
 

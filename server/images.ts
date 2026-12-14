@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { config } from "./config.ts";
 import { byId } from "./sources.ts";
 import { fetchBinary } from "./sources.ts";
+import { sMangaFromRow, upsertManga } from "./services/manga.ts";
 import type { MangaRow } from "./models.ts";
 import { notFoundErr } from "./respond.ts";
 
@@ -74,7 +75,24 @@ async function evict(): Promise<void> {
 export async function mangaThumbnail(row: MangaRow): Promise<Binary> {
   if (!row.thumbnail_url) throw notFoundErr();
   const entry = byId(row.source_id);
-  if (entry) return cachedBinary(`thumb:${row.id}:${row.thumbnail_url}`, () => fetchBinary(entry, row.thumbnail_url!));
+  if (entry) {
+    const serve = (r: MangaRow) =>
+      cachedBinary(`thumb:${r.id}:${r.thumbnail_url}`, () => fetchBinary(entry, r.thumbnail_url!));
+    try {
+      return await serve(row);
+    } catch (first) {
+      // A stored cover URL can go dead (upstream CDN migration) and would 500
+      // forever, since initialized rows never get a details re-fetch on plain
+      // reads. On failure, pull current details and retry with the fresh URL.
+      try {
+        const fresh = upsertManga(entry.id, await entry.instance.getMangaDetails(sMangaFromRow(row)));
+        if (fresh.thumbnail_url && fresh.thumbnail_url !== row.thumbnail_url) return await serve(fresh);
+      } catch {
+        /* surface the original fetch failure */
+      }
+      throw first;
+    }
+  }
   // imported manga whose source is not ported: absolute stored url, plain fetch
   if (!/^https?:/i.test(row.thumbnail_url)) throw notFoundErr();
   return cachedBinary(`thumb-direct:${row.id}:${row.thumbnail_url}`, async () => {
