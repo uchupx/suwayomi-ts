@@ -9,6 +9,13 @@ node_modules/
 data/
 settings/
 
+# ported sources are local + manual: `bun run catalog` regenerates the registry from
+# sources/, so nothing source-specific is committed (themes/ and sdk/ are the shared part)
+sources/
+server/catalog.json
+server/sources.gen.ts
+server/icons/
+
 # scratch / build artifacts of the port pipeline
 work/
 tools/

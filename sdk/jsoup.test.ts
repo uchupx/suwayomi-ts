@@ -38,3 +38,23 @@ test(":contains is case-insensitive substring over text", () => {
   expect(doc.select('div:contains("alpha beta")').size()).toBe(1);
   expect(doc.select('div:containsOwn("pha Beta")').size()).toBe(1);
 });
+
+// galleryadults reads its info block with .field-name:contains(Tag) .tags a: the label
+// lives on the ancestor, so the predicate must be tested against it, not the <a>.
+test("mid-chain pseudo filters the compound it is attached to", () => {
+  const info = parseHtml(
+    `<div id="info-block">
+       <div class="field-name">Tags: <span class="tags"><a><span class="name">sole female</span></a><a><span class="name">stockings</span></a></span></div>
+       <div class="field-name">Pages: <span class="tags"><a><span class="name">23</span></a></span></div>
+     </div>`,
+    "https://example.com/g/1/",
+  );
+  expect(info.select("#info-block .field-name:contains(Pages) .tags a").map((a) => a.text())).toEqual(["23"]);
+  expect(info.select("#info-block .field-name:contains(Tags) .tags a").map((a) => a.text())).toEqual([
+    "sole female",
+    "stockings",
+  ]);
+  // combinator mid-chain, and a trailing pseudo still applies to the matched element
+  expect(info.select(".field-name:contains(pages) > .tags a").size()).toBe(1);
+  expect(info.select("a:not(.x):contains(sole)").size()).toBe(1);
+});

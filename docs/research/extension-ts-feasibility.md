@@ -75,6 +75,38 @@ SDK + verifier shipped and proven live:
 - `sources/all/akuma.ts`: compiles, id-check passes; site `akuma.moe` is dead (ECONNREFUSED upstream) — first entry for the `"broken": "site down"` ledger.
 - Conveyor per package: `port.ts port <pkg>` → LLM translate `work/<pkg>/src` + `BRIEF.md` → `verify.ts`. MangaPill port took one pass from decompiled dex output; bugs the harness caught were SDK-side (genre type, title fallback), proving the gate works as designed.
 
+### Upstream index sync (2026-12-08)
+
+Confirmed against keiyoushi `repo/index.json`: **Komiku** (pkg `id.komiku`, v1.6.4, source id 4838485846640015979) and **VoraToon** (pkg `id.komikcast` — the rename is why a name search misses it; v1.6.92, source id 972717448578983812) are both published upstream and both ported (`sources/id/komiku.ts`, `sources/id/voratoon.ts`); ids match the index exactly. Catalog version/apk metadata was stale (1.4.17 / 1.4.52) because it was joined from the frozen BBlackBunny legacy mirror — `gen-catalog.ts` now joins from the live repo index (new schema under `extensionList.extensions[]`; the legacy `index.min.json` format is retired upstream, and `hasCloudflare` is no longer published, so it persists from the previous catalog). Not yet ported neighbor: **Komiku.com** (pkg `id.komikucom`, source id 8489420317813224728, v1.6.38) — separate site from our komiku.org port.
+
+### GalleryAdults theme + nhentai family (2026-12-23)
+
+keiyoushi's live `repo/index.json` publishes no `nhentai.net` source; the nhentai family rides the
+`galleryadults` multisrc theme (`all.nhentaito`, `all.nhentaixxx`, `all.nhentaiwebsite`, plus
+`all.nhentaicom` which is a separate 403-protected site). So the scraper is a **theme port**, not a
+one-file scraper: `themes/galleryadults/{base,filters,utils}.ts` (upstream 1110 Kotlin lines → ~700 TS)
+plus per-package configs.
+
+Both ports PASS `verify.ts` live, ids bit-identical to the index:
+
+| port | index id (lang `all`) | popular | pages | image |
+| --- | --- | --- | --- | --- |
+| `sources/all/nhentaito.ts` v1.6.13 | 7910220811455615939 | 24 (+`a.next`) | 110 via thumbnails | HTTP 200 (supercdn.site) |
+| `sources/all/nhentaixxx.ts` v1.6.13 | 2384499981488817067 | 25 | 199 via `$.parseJSON('{"fl":…}')` | HTTP 200 (i2.nhentai.xxx → 301 → nhentaimg.com) |
+
+Extra live checks beyond the gate: search by tag, by numeric gallery id, `Exclude Tags` +
+`Pages min/max` + sort order, latest page 2, `Random manga` (1 result), `Show speechless` (24),
+`Show favorites` (upstream's `user/fav_pags.php` 404s — same failure upstream), and the
+`#fallback[cdn…]` fragment interceptor: a dead primary thumbnail URL retried to an alternate
+returned 200 image/jpeg. nhentai.to dropped `parseJSON` and its `load_*` inputs in a redesign
+(galleries now serve every thumbnail inline), so the parseJSON path stays only for nhentai.xxx.
+
+Theme ports exposed one real SDK bug: `sdk/jsoup.ts` applied every pseudo to the *matched*
+element, so `.field-name:contains(Pages) .tags a` matched nothing (jsoup tests the ancestor).
+Fixed with ancestor anchoring via a new `Element.closest()`; covered in `sdk/jsoup.test.ts`.
+Java is absent on this box, so the decompile conveyor was skipped entirely — upstream Kotlin was
+the reference, which is the cheaper path whenever the package is not DMCA'd out of the repo.
+
 ## Recommended architecture for suwayomi-ts
 
 Two tracks, one SDK:

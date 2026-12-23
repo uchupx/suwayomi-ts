@@ -10,7 +10,9 @@ import type { AnyNode } from "domhandler";
  * Deliberate gaps vs jsoup (documented per BRIEF.md rules):
  *  - selectXpath(): not implemented (throw). Rarely used; fontoxpath when needed.
  *  - pseudos :containsOwn/:matches/:matchesData and [attr~=regex] are rewritten
- *    in select() below; :contains is mapped to case-insensitive text match.
+ *    in select() below; :contains is mapped to case-insensitive text match, and a
+ *    pseudo attached mid-chain (.field-name:contains(Pages) .tags a) is tested
+ *    against that ancestor via closest(), as jsoup does.
  */
 
 const BLOCK: Record<string, true> = {
@@ -59,17 +61,87 @@ function ownText(node: AnyNode): string {
   return normalize(parts.join(" "));
 }
 
-type PseudoSpec = { sel: string; pseudo: "contains" | "containsown" | "matches" | "matchesown" | "containsdata"; arg: string };
+const PSEUDO_NAMES = "contains|containsOwn|matchesOwn|matches|containsData";
+type PseudoSpec = {
+  sel: string;
+  pseudo: "contains" | "containsown" | "matches" | "matchesown" | "containsdata";
+  arg: string;
+  /**
+   * Compound the pseudo is attached to when that compound is not the last one in its
+   * branch — jsoup tests `.field-name` in `.field-name:contains(Pages) .tags a`, not the
+   * matched <a>. "" means the predicate applies to the matched element itself.
+   */
+  anchor: string;
+};
+
+function pseudoRe(): RegExp {
+  return new RegExp(`:(${PSEUDO_NAMES})\\((?:"([^"]*)"|'([^']*)'|\\/(.*)\\/([a-z]*)|([^()\\s]+))\\)`, "gi");
+}
+
+/** Index -> css nesting depth, quotes skipped, so only top-level boundaries count. */
+function depths(selector: string): number[] {
+  const out: number[] = [];
+  let depth = 0;
+  let quote = "";
+  for (const ch of selector) {
+    if (quote) {
+      out.push(depth);
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    if (ch === "(") depth++;
+    out.push(depth);
+    if (ch === ")") depth--;
+  }
+  return out;
+}
+
+function isBoundary(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "\n" || ch === "," || ch === ">" || ch === "+" || ch === "~";
+}
+
+/** Selector text from `from` up to the next top-level comma. */
+function branchTail(selector: string, from: number, depth: number[]): string {
+  let quote = "";
+  let d = depth[from] ?? 0;
+  for (let i = from; i < selector.length; i++) {
+    const ch = selector[i]!;
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    if (ch === "(") d++;
+    if (ch === ")") d--;
+    if (ch === "," && d <= 0) return selector.slice(from, i);
+  }
+  return selector.slice(from);
+}
 
 /** Split "a:contains(x), b:matches(/c/i)" into selector + pseudo predicates. */
 function extractPseudos(selector: string): { base: string; pseudos: PseudoSpec[] } {
+  const depth = depths(selector);
   const pseudos: PseudoSpec[] = [];
-  const re = /:?(contains|containsOwn|matchesOwn|matches|containsData)\((?:"([^"]*)"|'([^']*)'|\/(.*)\/([a-z]*)|([^()\s]+))\)/gi;
-  let base = selector.replace(re, (_m, name: string, q1?: string, q2?: string, rx?: string, flags?: string, bare?: string) => {
-    const arg = q1 ?? q2 ?? (rx !== undefined ? `/${rx}/${flags ?? ""}` : bare ?? "");
-    pseudos.push({ sel: "", pseudo: name.toLowerCase() as PseudoSpec["pseudo"], arg });
-    return "";
-  });
+  const finder = pseudoRe();
+  let m: RegExpExecArray | null;
+  while ((m = finder.exec(selector))) {
+    const arg = m[2] ?? m[3] ?? (m[4] !== undefined ? `/${m[4]}/${m[5] ?? ""}` : m[6] ?? "");
+    const end = m.index + m[0].length;
+    let left = m.index;
+    while (left > 0 && !(isBoundary(selector[left - 1]!) && (depth[left - 1] ?? 0) <= 0)) left--;
+    const anchor = selector.slice(left, m.index).replace(pseudoRe(), "").trim();
+    // more compounds after this pseudo in the same branch -> the predicate is about the anchor
+    const follows = branchTail(selector, end, depth).replace(pseudoRe(), "").trim().length > 0;
+    pseudos.push({
+      sel: "",
+      pseudo: m[1]!.toLowerCase() as PseudoSpec["pseudo"],
+      arg,
+      anchor: follows ? anchor : "",
+    });
+  }
+
+  let base = selector.replace(pseudoRe(), "");
   if (pseudos.length) {
     // strip dangling commas / whitespace left by removals
     base = base.replace(/,\s*(?=[,:)\s]|$)/g, "").replace(/\s{2,}/g, " ").trim();
@@ -79,25 +151,28 @@ function extractPseudos(selector: string): { base: string; pseudos: PseudoSpec[]
 }
 
 function pseudoMatch(p: PseudoSpec, el: Element): boolean {
+  const target = p.anchor ? el.closest(p.anchor) : el;
+  if (!target) return false;
+
   let subject: string;
   let needle = p.arg;
   let regex = false;
   switch (p.pseudo) {
     case "contains":
-      subject = el.text();
+      subject = target.text();
       break;
     case "containsown":
-      subject = el.ownText();
+      subject = target.ownText();
       break;
     case "containsdata":
-      subject = el.html();
+      subject = target.html();
       break;
     case "matches":
-      subject = el.text();
+      subject = target.text();
       regex = true;
       break;
     case "matchesown":
-      subject = el.ownText();
+      subject = target.ownText();
       regex = true;
       break;
   }
@@ -231,6 +306,12 @@ export class Element {
   parentElement(): Element | null {
     const p = this.$().parent();
     return p.length ? new Element(this.api, p[0]!, this.baseUri) : null;
+  }
+
+  /** jsoup Element.closest(String): nearest matching self-or-ancestor. */
+  closest(selector: string): Element | null {
+    const c = this.$().closest(selector);
+    return c.length ? new Element(this.api, c[0]!, this.baseUri) : null;
   }
 
   children(): Elements {

@@ -4,6 +4,7 @@
  *
  *   bun scripts/extport/port.ts tools                    # fetch dex2jar + cfr + apktool
  *   bun scripts/extport/port.ts list --lang id,en        # filter extension index
+ *   bun scripts/extport/port.ts list --grep nhentai      # name OR packageName match
  *   bun scripts/extport/port.ts port all.akuma           # fetch apk + decompile + BRIEF.md
  *
  * Output per package, under work/<pkg>/:
@@ -24,8 +25,13 @@ const ROOT = join(import.meta.dir, "..", "..");
 const TOOLS = join(ROOT, "tools");
 const WORK = join(ROOT, "work");
 
-const DEFAULT_INDEX =
+// keiyoushi's live repo index is the one that ships current versions; the legacy
+// Mihon-shape mirror is frozen at v1.4.x and only kept as a --repo escape hatch
+// (and as the only source of hasCloudflare).
+const REPO_INDEX = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json";
+const LEGACY_INDEX =
   "https://raw.githubusercontent.com/BBlackBunny/Tachiyomi-extensions/refs/heads/repo/index.min.json";
+const DEFAULT_INDEX = REPO_INDEX;
 const APK_BASE =
   "https://raw.githubusercontent.com/BBlackBunny/Tachiyomi-extensions/refs/heads/repo/apk/";
 
@@ -63,25 +69,143 @@ async function ensureTools() {
   }
 }
 
-async function getIndex(): Promise<any[]> {
-  mkdirSync(WORK, { recursive: true });
-  const cache = join(WORK, "index.min.json");
-  if (!existsSync(cache) || process.argv.includes("--refresh")) {
-    const res = await fetch(arg("--repo") ?? DEFAULT_INDEX);
-    if (!res.ok) throw new Error(`index fetch failed: ${res.status} ${res.url}`);
-    const text = await res.text();
-    if (!text.startsWith("["))
-      throw new Error("not a legacy JSON index (protobuf/tachiyomix format? different schema)");
-    writeFileSync(cache, text);
+interface IndexSource {
+  id: string;
+  name: string;
+  language: string;
+  baseUrl: string;
+}
+/** One extension as port.ts needs it, whichever index it came from. */
+interface ExtRow {
+  pkg: string;
+  name: string;
+  lang: string;
+  version: string;
+  apk?: string;
+  apkUrl?: string;
+  sources: IndexSource[];
+}
+
+interface LegacySource {
+  id: string;
+  name: string;
+  language?: string;
+  baseUrl?: string;
+}
+interface LegacyEntry {
+  pkg: string;
+  name?: string;
+  lang?: string;
+  version?: string;
+  apk?: string;
+  sources?: LegacySource[];
+}
+interface RepoSource {
+  id: string;
+  name: string;
+  language?: string;
+  homeUrl?: string;
+}
+interface RepoExt {
+  packageName: string;
+  name?: string;
+  versionName?: string;
+  resources?: { apkUrl?: string };
+  sources?: RepoSource[];
+}
+
+const text = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
+
+/**
+ * Both published shapes -> one flat row list:
+ *   legacy  [{pkg, name, lang, version, apk, sources:[{id,name,language,baseUrl}]}]
+ *   repo    {extensionList:{extensions:[{packageName, name, versionName, resources.apkUrl,
+ *            sources:[{id,name,language,homeUrl}]}]}}
+ */
+function normalizeIndex(json: unknown): ExtRow[] {
+  if (Array.isArray(json)) {
+    return json.map((item) => {
+      const e = item as LegacyEntry; // index rows are objects; every field is read via text()
+      const sources = Array.isArray(e.sources) ? e.sources : [];
+      return {
+        pkg: text(e.pkg),
+        name: text(e.name),
+        lang: text(e.lang, "all"),
+        version: text(e.version),
+        apk: typeof e.apk === "string" ? e.apk : undefined,
+        sources: sources.map((s) => ({
+          id: text(s.id),
+          name: text(s.name),
+          language: text(s.language, "all"),
+          baseUrl: text(s.baseUrl),
+        })),
+      };
+    });
   }
-  return JSON.parse(readFileSync(cache, "utf8"));
+
+  if (!json || typeof json !== "object" || !("extensionList" in json)) {
+    throw new Error("unrecognized index schema (not a list, no extensionList)");
+  }
+  const list = json.extensionList;
+  if (!list || typeof list !== "object" || !("extensions" in list) || !Array.isArray(list.extensions)) {
+    throw new Error("unrecognized index schema (extensionList.extensions is not a list)");
+  }
+
+  return list.extensions.map((item) => {
+    const e = item as RepoExt; // ditto
+    const sources = Array.isArray(e.sources) ? e.sources : [];
+    const apkUrl = text(e.resources?.apkUrl);
+    return {
+      pkg: text(e.packageName),
+      name: text(e.name),
+      lang: text(sources[0]?.language, "all"),
+      version: text(e.versionName),
+      apkUrl: apkUrl || undefined,
+      apk: apkUrl ? apkUrl.slice(apkUrl.lastIndexOf("/") + 1) : undefined,
+      sources: sources.map((s) => ({
+        id: text(s.id),
+        name: text(s.name),
+        language: text(s.language, "all"),
+        baseUrl: text(s.homeUrl),
+      })),
+    };
+  });
+}
+
+async function getIndex(): Promise<ExtRow[]> {
+  mkdirSync(WORK, { recursive: true });
+  const url = arg("--repo") ?? DEFAULT_INDEX;
+  const cache = join(WORK, url === LEGACY_INDEX ? "index.min.json" : "index.repo.json");
+  const refresh = process.argv.includes("--refresh") || !existsSync(cache);
+  let json: unknown;
+  if (refresh) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`index fetch failed: ${res.status} ${res.url}`);
+    try {
+      json = JSON.parse(await res.text());
+    } catch {
+      throw new Error("index is not JSON (protobuf/tachiyomix format? different schema)");
+    }
+  } else {
+    json = JSON.parse(readFileSync(cache, "utf8"));
+  }
+
+  // an empty/unrecognized body must never clobber a usable cache
+  const rows = normalizeIndex(json);
+  if (!rows.length) throw new Error("index has no extensions");
+  if (refresh) writeFileSync(cache, JSON.stringify(json));
+  return rows;
 }
 
 async function cmdList() {
   const langs = arg("--lang")?.split(",").map((s) => s.trim());
+  // published package names drift from source names (VoraToon ships as id.komikcast),
+  // so --grep matches either
+  const grep = arg("--grep")?.toLowerCase();
   const exts = await getIndex();
   const rows = exts
     .filter((e) => !langs || langs.includes(e.lang))
+    .filter((e) => !grep || e.pkg.toLowerCase().includes(grep) || String(e.name ?? "").toLowerCase().includes(grep))
     .map(
       (e) =>
         `${e.lang}\t${e.pkg.replace("eu.kanade.tachiyomi.extension.", "")}\t${e.name}\tv${e.version}`,
@@ -182,16 +306,20 @@ async function cmdPort(pkgShort: string) {
   mkdirSync(dir, { recursive: true });
 
   let apkName = arg("--apk");
+  // the live repo index publishes absolute release URLs, the legacy mirror a file name
+  let apkUrl: string | undefined;
   if (!apkName) {
     const exts = await getIndex();
     const hit = exts.find((e) => e.pkg === pkg);
     if (!hit) throw new Error(`${pkg} not in index (pass --apk NAME.apk or --refresh)`);
-    apkName = String(hit.apk);
+    apkName = String(hit.apk ?? "");
+    apkUrl = hit.apkUrl;
   }
   const apkPath = join(dir, "app.apk");
   if (!existsSync(apkPath)) {
-    console.log(`fetching ${apkName}...`);
-    const res = await fetch(APK_BASE + apkName);
+    const url = apkUrl ?? APK_BASE + apkName;
+    console.log(`fetching ${url}...`);
+    const res = await fetch(url);
     if (!res.ok) throw new Error(`apk fetch ${res.status}`);
     writeFileSync(apkPath, Buffer.from(await res.arrayBuffer()));
   }
@@ -235,7 +363,9 @@ async function main() {
       await cmdPort(target);
       break;
     default:
-      console.log("commands: tools | list [--lang a,b] | port <lang.pkg> [--apk NAME]");
+      console.log(
+        "commands: tools | list [--lang a,b] [--grep text] | port <lang.pkg> [--apk NAME] [--repo URL] [--refresh]",
+      );
   }
 }
 

@@ -10,5 +10,5 @@
     "noEmit": true,
     "types": ["bun"]
   },
-  "include": ["sdk/**/*.ts", "sources/**/*.ts", "scripts/**/*.ts", "server/**/*.ts"]
+  "include": ["sdk/**/*.ts", "sources/**/*.ts", "themes/**/*.ts", "scripts/**/*.ts", "server/**/*.ts"]
 }
