@@ -9,13 +9,15 @@ RUN bun install --frozen-lockfile --production
 
 COPY tsconfig.json ./
 COPY sdk/ sdk/
+COPY themes/ themes/
 COPY sources/ sources/
 COPY server/ server/
 COPY scripts/ scripts/
-# work/ and settings/ are deliberately NOT copied: both are gitignored, so a
-# fresh clone cannot supply them. The server runtime needs neither — catalog
-# flags must already be baked into server/catalog.json by `bun run catalog`
-# on the host, and settings/server.json is created at first write.
+# work/ and settings/ are deliberately NOT copied. sources/ and server/catalog.json
+# are gitignored too, so this image builds from a host working tree that has been
+# ported and cataloged (`bun run catalog`), never from a bare clone. The check below
+# turns a missing catalog into a build error instead of a server with 0 sources;
+# settings/server.json is created at first write.
 RUN if [ ! -f server/catalog.json ]; then \
   echo "ERROR: server/catalog.json missing in build context — run 'bun run catalog' on the host before building" >&2; \
   exit 1; \
