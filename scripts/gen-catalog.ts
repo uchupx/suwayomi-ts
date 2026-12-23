@@ -6,12 +6,61 @@ import { ROOT } from "../server/paths.ts";
 /**
  * Emits server/catalog.json + server/sources.gen.ts from the ported modules
  * under sources/. Ids come from Source.id (generateId) so they stay
- * DB-compat with Suwayomi; pkg/nsfw/cloudflare flags are joined from
- * work/index.min.json by id. Run after adding/removing ports: `bun run catalog`.
+ * DB-compat with Suwayomi; pkg/version/nsfw flags are joined by id from the
+ * live keiyoushi repo index (cached to work/keiyoushi-repo-index.json), over
+ * the legacy Mihon-shape snapshot port.ts caches at work/index.min.json.
+ * hasCloudflare is only in the legacy snapshot, so it survives from there or
+ * from the previous catalog.json — offline regeneration never drops flags.
+ * Run after adding/removing ports: `bun run catalog`.
  */
 
-interface IndexSource { name: string; lang: string; id: string; baseUrl: string; versionId: number; hasCloudflare: number }
+interface IndexSource { name: string; lang: string; id: string; baseUrl: string; versionId: number; hasCloudflare?: number }
 interface IndexEntry { pkg: string; apk?: string; version?: string; code?: number; lang: string; nsfw: number; sources: IndexSource[] }
+interface Meta { pkg: string; apk?: string; version?: string; code?: number; nsfw: number; baseUrl: string; hasCloudflare?: number }
+
+// keiyoushi retired the legacy repo/index.min.json (down to a 2-entry
+// tombstone); the live data is repo/index.json under
+// { extensionList: { extensions: [...] } } with different field names and no
+// hasCloudflare. contentWarning is the only nsfw signal: SAFE for the four
+// ports here reproduced the legacy nsfw flags exactly.
+const REPO_INDEX_URL = process.env.SUWAYOMI_REPO_INDEX_URL ?? "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json";
+interface RepoSource { id: string; name: string; language?: string; homeUrl?: string }
+interface RepoExt { packageName: string; versionName?: string; versionCode?: string | number; contentWarning?: string; resources?: { apkUrl?: string }; sources?: RepoSource[] }
+
+function normalizeRepoIndex(json: { extensionList?: { extensions?: RepoExt[] } }): IndexEntry[] {
+  return (json.extensionList?.extensions ?? []).map((e) => ({
+    pkg: e.packageName,
+    apk: e.resources?.apkUrl ? e.resources.apkUrl.slice(e.resources.apkUrl.lastIndexOf("/") + 1) : undefined,
+    version: e.versionName,
+    code: e.versionCode !== undefined ? Number(e.versionCode) : undefined,
+    lang: e.sources?.[0]?.language ?? "all",
+    nsfw: e.contentWarning && e.contentWarning !== "CONTENT_WARNING_SAFE" ? 1 : 0,
+    sources: (e.sources ?? []).map((s) => ({
+      name: s.name,
+      lang: s.language ?? "all",
+      id: s.id,
+      baseUrl: s.homeUrl ?? "",
+      versionId: e.versionCode !== undefined ? Number(e.versionCode) : 1,
+    })),
+  }));
+}
+
+async function loadRepoIndex(repoCachePath: string): Promise<{ entries: IndexEntry[]; origin: string }> {
+  try {
+    const res = await fetch(REPO_INDEX_URL, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(String(res.status));
+    const entries = normalizeRepoIndex((await res.json()) as { extensionList?: { extensions?: RepoExt[] } });
+    // A 200 with an unexpected/retired schema normalizes to []; never let it
+    // clobber a usable cached index — fall through to the cache instead.
+    if (entries.length === 0) throw new Error("repo index empty or unrecognized schema");
+    mkdirSync(join(ROOT, "work"), { recursive: true });
+    await Bun.write(repoCachePath, JSON.stringify(entries));
+    return { entries, origin: "live keiyoushi repo index" };
+  } catch {
+    if (!existsSync(repoCachePath)) return { entries: [], origin: "no repo index (offline, no cache)" };
+    return { entries: await Bun.file(repoCachePath).json() as IndexEntry[], origin: "cached repo index" };
+  }
+}
 
 async function main(): Promise<void> {
   const files = [...new Bun.Glob("sources/**/*.ts").scanSync({ cwd: ROOT })]
@@ -19,9 +68,29 @@ async function main(): Promise<void> {
     .sort();
 
   const indexPath = join(ROOT, "work", "index.min.json");
-  const index: IndexEntry[] = existsSync(indexPath) ? await Bun.file(indexPath).json() : [];
-  const byId = new Map<string, { entry: IndexEntry; source: IndexSource }>();
-  for (const entry of index) for (const source of entry.sources) byId.set(source.id, { entry, source });
+  const repoCachePath = join(ROOT, "work", "keiyoushi-repo-index.json");
+  const legacy: IndexEntry[] = existsSync(indexPath) ? await Bun.file(indexPath).json() : [];
+  const repo = await loadRepoIndex(repoCachePath);
+  // legacy first, repo second: the repo index wins on pkg/version/nsfw,
+  // hasCloudflare (absent there) survives from the legacy snapshot.
+  const byId = new Map<string, Meta>();
+  for (const entry of [...legacy, ...repo.entries]) for (const source of entry.sources) {
+    const prev = byId.get(source.id);
+    byId.set(source.id, {
+      pkg: entry.pkg,
+      apk: entry.apk ?? prev?.apk,
+      version: entry.version ?? prev?.version,
+      code: entry.code ?? prev?.code,
+      nsfw: entry.nsfw,
+      baseUrl: source.baseUrl || prev?.baseUrl || "",
+      hasCloudflare: prev?.hasCloudflare ?? source.hasCloudflare,
+    });
+  }
+
+  const catalogPath = join(ROOT, "server", "catalog.json");
+  const prevByFile = new Map<string, Record<string, unknown>>(
+    existsSync(catalogPath) ? ((await Bun.file(catalogPath).json()) as Record<string, unknown>[]).map((c) => [c.file as string, c]) : [],
+  );
 
   const catalog: Record<string, unknown>[] = [];
   for (const file of files) {
@@ -31,24 +100,28 @@ async function main(): Promise<void> {
     const instance = new Ctor();
     const id = String(instance.id as bigint);
     const meta = byId.get(id);
+    const prev = prevByFile.get(file);
     let broken: string | undefined;
     const src = await Bun.file(join(ROOT, file)).text();
     const m = src.slice(0, 4000).match(/"broken":\s*"([^"]+)"/);
     if (m) broken = m[1];
+    const apk = meta?.apk ?? (prev?.apkName as string | undefined);
+    const version = meta?.version ?? (prev?.versionName as string | undefined);
+    const code = meta?.code ?? (prev?.versionCode as number | undefined);
     catalog.push({
       file,
       id,
       name: instance.name as string,
       lang: instance.lang as string,
-      pkg: meta?.entry.pkg ?? `suwayomi-ts.${instance.lang}.${(instance.name as string).toLowerCase().replace(/[^a-z0-9]+/g, "")}`,
-      baseUrl: (instance.baseUrl as string | undefined) ?? meta?.source.baseUrl ?? "",
+      pkg: meta?.pkg ?? (prev?.pkg as string | undefined) ?? `suwayomi-ts.${instance.lang}.${(instance.name as string).toLowerCase().replace(/[^a-z0-9]+/g, "")}`,
+      baseUrl: (instance.baseUrl as string | undefined) ?? meta?.baseUrl ?? (prev?.baseUrl as string | undefined) ?? "",
       supportsLatest: instance.supportsLatest as boolean,
       isConfigurable: instance.getFilterList().filters.length > 0,
-      nsfw: meta?.entry.nsfw === 1,
-      hasCloudflare: meta?.source.hasCloudflare === 1,
-      ...(meta?.entry.apk ? { apkName: meta.entry.apk } : {}),
-      ...(meta?.entry.version ? { versionName: meta.entry.version } : {}),
-      ...(meta?.entry.code !== undefined ? { versionCode: meta.entry.code } : {}),
+      nsfw: meta ? meta.nsfw === 1 : Boolean(prev?.nsfw ?? false),
+      hasCloudflare: meta?.hasCloudflare !== undefined ? meta.hasCloudflare === 1 : Boolean(prev?.hasCloudflare ?? false),
+      ...(apk ? { apkName: apk } : {}),
+      ...(version ? { versionName: version } : {}),
+      ...(code !== undefined ? { versionCode: code } : {}),
       ...(broken ? { broken } : {}),
     });
   }
@@ -86,7 +159,7 @@ async function main(): Promise<void> {
     `// GENERATED by scripts/gen-catalog.ts — do not edit.\nimport type { Source } from "../sdk/source.ts";\n\n${imports}\n\nexport const MODULES: Record<string, new () => Source> = {\n${map}\n};\n`,
   );
 
-  console.log(`catalog: ${catalog.length} sources -> server/catalog.json + server/sources.gen.ts (icons: ${fetched} new, ${failed} failed)`);
+  console.log(`catalog: ${catalog.length} sources -> server/catalog.json + server/sources.gen.ts (index: ${repo.origin}, ${byId.size} ids joined; icons: ${fetched} new, ${failed} failed)`);
 }
 
 main();

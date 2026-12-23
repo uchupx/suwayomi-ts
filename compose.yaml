@@ -10,6 +10,8 @@ services:
     image: suwayomi-ts:latest
     ports:
       - "0.0.0.0:4567:4567" # explicit v4: rootless podman does not forward [::1]
+    networks:
+      - pod_network
     environment:
       SUWAYOMI_DATADIR: /data
       FLARESOLVERR_URL: "${FLARESOLVERR_URL:-}"
@@ -21,6 +23,10 @@ services:
       # edits live there — prefer env vars above for headless config
       - suwayomi-settings:/app/settings
     restart: unless-stopped
+
+networks:
+  pod_network:
+    external: true # shared user-defined bridge; peers here reach the server as http://suwayomi-ts:4567 (and FlareSolverr can live on this net instead of host.containers.internal)
 
 volumes:
   suwayomi-data:
